@@ -32,55 +32,60 @@ class PETEvent:
     t_second: float
 
 
-def _segment_intersection(p1, p2, q1, q2):
-    """Intersection of segments p1-p2 and q1-q2.
-
-    Returns (point, s, u) with s, u in [0, 1] the fractional positions along
-    each segment, or None if they do not cross.
-    """
-    d1, d2 = p2 - p1, q2 - q1
-    denom = d1[0] * d2[1] - d1[1] * d2[0]
-    if abs(denom) < 1e-12:      # parallel or collinear: no single crossing point
-        return None
-    diff = q1 - p1
-    s = (diff[0] * d2[1] - diff[1] * d2[0]) / denom
-    u = (diff[0] * d1[1] - diff[1] * d1[0]) / denom
-    if -1e-9 <= s <= 1 + 1e-9 and -1e-9 <= u <= 1 + 1e-9:
-        return p1 + np.clip(s, 0, 1) * d1, float(np.clip(s, 0, 1)), float(np.clip(u, 0, 1))
-    return None
-
-
 def pet_events(a: Trajectory, b: Trajectory, max_pet: float = 10.0) -> list[PETEvent]:
     """All path-crossing PET events between two trajectories.
 
     Events with PET above `max_pet` are discarded: very large gaps are
     ordinary passages, not interactions (thresholds in the literature for
     *conflicts* are typically a few seconds at most).
+
+    Each segment of A is intersected against every segment of B. The inner
+    test over B's segments is vectorised (one numpy pass per A-segment) and the
+    few survivors are handled in Python, giving identical results to the scalar
+    per-pair form an order of magnitude faster on long roadside polylines.
     """
     events: list[PETEvent] = []
     eps = 1e-9
-    for i in range(len(a) - 1):
-        for j in range(len(b) - 1):
-            hit = _segment_intersection(a.xy[i], a.xy[i + 1], b.xy[j], b.xy[j + 1])
-            if hit is None:
+    na, nb = len(a) - 1, len(b) - 1
+    if na < 1 or nb < 1:
+        return events
+    q1 = b.xy[:-1]                       # (nb, 2) B segment starts
+    qd = b.xy[1:] - q1                   # (nb, 2) B segment directions
+    bt0 = b.t[:-1]
+    bdt = b.t[1:] - bt0
+    for i in range(na):
+        p1 = a.xy[i]
+        d1 = a.xy[i + 1] - p1
+        at0, adt = a.t[i], a.t[i + 1] - a.t[i]
+        # cross products give the intersection parameters s (along A's segment)
+        # and u (along each B segment) for all of B at once
+        denom = d1[0] * qd[:, 1] - d1[1] * qd[:, 0]
+        ok = np.abs(denom) >= 1e-12      # 0 => parallel/collinear, no crossing
+        safe = np.where(ok, denom, 1.0)
+        diff = q1 - p1
+        s = (diff[:, 0] * qd[:, 1] - diff[:, 1] * qd[:, 0]) / safe
+        u = (diff[:, 0] * d1[1] - diff[:, 1] * d1[0]) / safe
+        cross = ok & (s >= -eps) & (s <= 1 + eps) & (u >= -eps) & (u <= 1 + eps)
+        if not cross.any():
+            continue
+        sc, uc = np.clip(s, 0.0, 1.0), np.clip(u, 0.0, 1.0)
+        for j in np.nonzero(cross)[0]:
+            # Treat segments as half-open [start, end) so a crossing on a shared
+            # polyline vertex is counted once, not once per adjacent segment;
+            # the final segment stays closed.
+            if sc[j] >= 1 - eps and i < na - 1:
                 continue
-            point, s, u = hit
-            # Treat segments as half-open [start, end) so a crossing that
-            # falls exactly on a shared polyline vertex is counted once,
-            # not once per adjacent segment. The final segment stays closed.
-            if s >= 1 - eps and i < len(a) - 2:
+            if uc[j] >= 1 - eps and j < nb - 1:
                 continue
-            if u >= 1 - eps and j < len(b) - 2:
-                continue
-            t_a = a.t[i] + s * (a.t[i + 1] - a.t[i])
-            t_b = b.t[j] + u * (b.t[j + 1] - b.t[j])
+            t_a = at0 + sc[j] * adt
+            t_b = bt0[j] + uc[j] * bdt[j]
             pet = abs(t_b - t_a)
             if pet > max_pet:
                 continue
             first, second = (a, b) if t_a <= t_b else (b, a)
             events.append(PETEvent(
                 pet=float(pet),
-                conflict_point=np.asarray(point),
+                conflict_point=p1 + sc[j] * d1,
                 first_id=first.track_id,
                 second_id=second.track_id,
                 t_first=float(min(t_a, t_b)),

@@ -160,9 +160,19 @@ def mine_conflicts(all_trajs, scene: str,
     rows: list[list[str]] = []
 
     coarse = {tr.track_id: coarse_copy(tr) for tr in trajs}
+    # Inflated BEV AABBs precomputed once. The spatial prefilter runs on every
+    # O(n^2) pair, so recomputing each track's min/max per pair (as the public
+    # bboxes_overlap does) is the dominant cheap-path cost; same margin, same
+    # accept set, the recompute removed.
+    margin = 3.0
+    aabb = {tr.track_id: (tr.xy.min(0) - margin, tr.xy.max(0) + margin)
+            for tr in trajs}
 
     for a, b in combinations(trajs, 2):
-        if not bboxes_overlap(a, b) or not temporally_interacting(a, b):
+        (alo, ahi), (blo, bhi) = aabb[a.track_id], aabb[b.track_id]
+        if (ahi[0] < blo[0] or bhi[0] < alo[0]
+                or ahi[1] < blo[1] or bhi[1] < alo[1]
+                or not temporally_interacting(a, b)):
             continue
         if same_object_pair(a, b):
             stats.n_same_object += 1

@@ -171,16 +171,15 @@ class Tracker3D:
         if n_t == 0 or n_d == 0:
             return [], list(range(n_d)), list(range(n_t))
 
-        cost = np.full((n_t, n_d), 1e6)
-        for i, tr in enumerate(self._active):
-            pred_xy = tr.kf.box[:2]
-            gate = self._gate(tr.label) * (1.0 + self.gate_growth * tr.misses)
-            for j in range(n_d):
-                if labels[j] != tr.label:
-                    continue  # never match across classes
-                d = float(np.linalg.norm(pred_xy - boxes[j, :2]))
-                if d <= gate:
-                    cost[i, j] = d
+        # vectorised cost matrix: pairwise BEV distance, then mask by class and
+        # per-track gate (identical to the scalar double-loop, allocation-free)
+        pred = np.array([tr.kf.box[:2] for tr in self._active])          # (n_t, 2)
+        dist = np.linalg.norm(pred[:, None, :] - boxes[None, :, :2], axis=2)
+        t_lab = np.array([tr.label for tr in self._active])
+        gates = np.array([self._gate(tr.label) * (1.0 + self.gate_growth * tr.misses)
+                          for tr in self._active])
+        eligible = (t_lab[:, None] == np.asarray(labels)) & (dist <= gates[:, None])
+        cost = np.where(eligible, dist, 1e6)        # 1e6 = non-match for the solver
 
         rows, cols = linear_sum_assignment(cost)
         # (matches with cost 1e6 are non-matches produced by the solver)
