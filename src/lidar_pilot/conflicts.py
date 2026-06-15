@@ -77,7 +77,13 @@ def same_object_pair(a, b) -> bool:
     if w is not None and w[1] - w[0] >= 1.0:
         grid = np.arange(w[0], w[1], 0.2)
         if grid.size >= 3:
-            d = np.linalg.norm(a.resample(grid).xy - b.resample(grid).xy, axis=1)
+            # interpolate positions directly; a.resample()/b.resample() would
+            # build a Trajectory (with validation) per pair, pure overhead here
+            ax = np.column_stack([np.interp(grid, a.t, a.xy[:, 0]),
+                                  np.interp(grid, a.t, a.xy[:, 1])])
+            bx = np.column_stack([np.interp(grid, b.t, b.xy[:, 0]),
+                                  np.interp(grid, b.t, b.xy[:, 1])])
+            d = np.linalg.norm(ax - bx, axis=1)
             if float(np.median(d)) < 2.5:
                 return True
     for first, second in ((a, b), (b, a)):
