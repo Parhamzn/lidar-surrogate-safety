@@ -167,10 +167,10 @@ MATCH_GATES = {'car': 4.0, 'truck': 4.5, 'bus': 5.5, 'trailer': 5.5,
 
 
 def run_scene(nusc, inferencer, scene, out_dir: Path, rrd: bool,
-              score_thr: float, csv_writer, split_name: str):
+              score_thr: float, csv_writer, split_name: str, kf_params=None):
     sample = nusc.get('sample', scene['first_sample_token'])
     tracker = Tracker3D(max_match_distance=MATCH_GATES, max_age=2, min_hits=2,
-                        min_score=score_thr)
+                        min_score=score_thr, kf_params=kf_params or {})
     logger = RerunLogger(out_dir / f"{scene['name']}.rrd") if rrd else None
     t0 = sample['timestamp'] / 1e6
     n_frames = 0
@@ -252,7 +252,17 @@ def main():
     ap.add_argument('--all', action='store_true')
     ap.add_argument('--rrd', action='store_true', help='write rerun recordings')
     ap.add_argument('--score-thr', type=float, default=0.35)
+    ap.add_argument('--vru-accel-std', type=float, default=0.0,
+                    help='if >0, give VRUs (pedestrian/bicycle/motorcycle) a '
+                         'more responsive filter with this accel_std, vehicles '
+                         'the default 3.0 (VRU-aware process noise)')
     args = ap.parse_args()
+
+    kf_params = None
+    if args.vru_accel_std > 0:
+        kf_params = {c: dict(accel_std=args.vru_accel_std)
+                     for c in ('pedestrian', 'bicycle', 'motorcycle')}
+        kf_params['default'] = dict(accel_std=3.0)
 
     from mmdet3d.apis import LidarDet3DInferencer
     inferencer = LidarDet3DInferencer(model=args.config, weights=args.checkpoint,
@@ -274,7 +284,7 @@ def main():
                 continue
             split = 'val' if scene['name'] in mini_val else 'train'
             run_scene(nusc, inferencer, scene, out_dir, args.rrd,
-                      args.score_thr, writer, split)
+                      args.score_thr, writer, split, kf_params)
 
 
 if __name__ == '__main__':

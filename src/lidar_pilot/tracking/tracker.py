@@ -75,7 +75,11 @@ class Tracker3D:
         actually re-acquire anything; 0 keeps gates fixed.
         kf_params: extra keyword arguments for each track's KalmanBox3D
         (e.g. accel_std), letting callers trade smoothness against
-        responsiveness to real maneuvers.
+        responsiveness to real maneuvers. Either one dict applied to every
+        class, or a per-class dict-of-dicts (key 'default' for unlisted
+        classes), so vulnerable road users can get a more responsive filter
+        (higher accel_std) than vehicles: a pedestrian changes speed and
+        direction far more abruptly per second than a car.
         record_source: which box goes into the track history. 'posterior'
         stores the KF estimate (smooth, but a constant-velocity filter
         lags real maneuvers and smears e.g. braking peaks); 'detection'
@@ -142,7 +146,7 @@ class Tracker3D:
             init_v = velocities[di] if velocities is not None else None
             tr = Track(self._next_id, labels[di],
                        KalmanBox3D(boxes[di], init_velocity=init_v,
-                                   **self.kf_params))
+                                   **self._kf_params(labels[di])))
             if velocities is not None:
                 tr.last_det_velocity = velocities[di].copy()
             self._next_id += 1
@@ -192,6 +196,14 @@ class Tracker3D:
             return self.max_match_distance.get(
                 label, self.max_match_distance.get('default', 2.5))
         return self.max_match_distance
+
+    def _kf_params(self, label: str) -> dict:
+        """KalmanBox3D kwargs for a class: flat dict applies to all; a
+        dict whose values are themselves dicts is treated as per-class."""
+        p = self.kf_params
+        if p and all(isinstance(v, dict) for v in p.values()):
+            return p.get(label, p.get('default', {}))
+        return p
 
     @property
     def trajectories(self) -> list[Trajectory]:

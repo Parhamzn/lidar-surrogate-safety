@@ -191,3 +191,19 @@ def test_record_source_detection_keeps_raw_positions():
 def test_record_source_validated():
     with pytest.raises(ValueError):
         Tracker3D(record_source='raw')
+
+
+def test_per_class_kf_params():
+    """A per-class kf_params dict gives VRUs a different filter than vehicles;
+    a flat dict still applies to all classes."""
+    perclass = Tracker3D(kf_params={'pedestrian': dict(accel_std=9.0),
+                                    'default': dict(accel_std=3.0)})
+    assert perclass._kf_params('pedestrian') == dict(accel_std=9.0)
+    assert perclass._kf_params('car') == dict(accel_std=3.0)
+    flat = Tracker3D(kf_params=dict(accel_std=4.5))
+    assert flat._kf_params('pedestrian') == dict(accel_std=4.5)
+    assert flat._kf_params('car') == dict(accel_std=4.5)
+    # and the per-class filter actually reaches the KalmanBox3D
+    perclass.step(make_box(0, 0)[None], np.array([0.9]), ['pedestrian'], 0.0)
+    (tr,) = perclass._active
+    assert tr.kf._accel_std == 9.0
