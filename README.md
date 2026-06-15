@@ -129,13 +129,17 @@ Turning the full stack on the most safety-critical users, one finding per pipeli
 
 <p align="center"><img src="figures/vru_crossing_behaviour.png" width="880"/></p>
 
-## Honest limitations
+## Limitations
 
-- 12.6 minutes of one afternoon; no exposure normalization; surrogate conflicts are *correlates* of crash risk, not crashes [6].
-- Count parity ≠ event identity: at matched counts, one-to-one hard-braking agreement is 0.34 recall / 0.34 precision, partly genuine pipeline misses, partly label noise in the reference itself (27 % of moving ground-truth tracks fail class-kinematics plausibility and are excluded on both sides).
-- TTC's point-mass + combined-radius model inflates car-following conflicts; PET is exact at path crossings.
-- Severity-sorted list tops attract artifacts; the miner is hardened (duplicate/fragment suppression, kinematic plausibility, deceleration bounds), but the principle stands.
-- Rare classes (motorcycle, scooter) remain unreliable after fine-tuning.
+- **One short recording, no exposure normalization.** The conflict study is a single 12.6-minute window of one weekday afternoon at one intersection, so it captures one set of traffic, weather and lighting conditions and a limited sample of road users. Conflict counts are not normalized by exposure (traffic volume or vehicle-hours), so they reflect both how dangerous the geometry is and how busy that particular window happened to be. And surrogate conflicts (TTC, PET, hard braking) are statistical *correlates* of crash risk established in the safety literature, not crashes themselves [6]: a near-miss signals elevated risk, but turning conflict counts into an actual crash frequency needs calibration against real crash records, which the public results here do not include.
+
+- **Count parity is weaker than event identity.** The headline is that the label-free pipeline reproduces the same *number* of conflicts as the human reference, not necessarily the same individual events. When events are matched one-to-one (same vehicle and braking onset time), only about 34 % of the pipeline's hard-braking events have a matching ground-truth event, and vice versa. Part of that gap is genuine pipeline error (a maneuver estimated slightly off in time or magnitude) and part is noise in the reference itself: 27 % of moving ground-truth tracks fail a class-kinematics plausibility check (for instance a "pedestrian" moving at car speed, i.e. a mislabeled vehicle) and are excluded from mining on both sides, and some unmatched pipeline events are plausibly real braking the noisy labels missed. Read count parity as "the aggregate safety picture agrees," not "every event is the same event."
+
+- **The TTC model is deliberately simple.** TTC uses a point-mass, constant-velocity model with a combined collision radius (each road user treated as a circle). It ignores vehicle orientation and extent, so it flags some ordinary car-following situations as conflicts that lane geometry would actually resolve, inflating the TTC count. PET needs no motion model at all: it is measured at the exact point where two paths cross, so it is precise for the crossing conflicts that dominate the vulnerable-road-user risk here. Treat the TTC counts as an upper bound and lean on PET at crossings.
+
+- **The most severe conflicts are the most artifact-prone.** The top of any severity-sorted list (the smallest TTC/PET) is exactly where data artifacts concentrate: a single mislabeled or fragmented track, or two detections of one object, can fake an extreme near-miss. The miner is hardened against the known signatures (duplicate/shadow-track suppression, fragment stitching, kinematic class-plausibility, physical deceleration bounds), and one label artifact that had faked the single worst conflict was caught and removed. The principle still stands: any "worst conflict" should be eyeballed before it is trusted, because the tail of the distribution is the least reliable part.
+
+- **Rare classes stay unreliable.** With only ~34 real motorcycle instances in the training split, the detector never learns motorcycles or scooters well, and two standard remedies did not fix it: class-balanced resampling cannot create signal from 34 instances, and adding ~12k synthetic motorcycles from a digital-twin dataset left real-motorcycle detection at zero (a class-level sim-to-real gap). Conflicts involving powered two-wheelers are therefore under-counted, and LUMPI's "scooter" class is itself partly mislabeled mopeds. The pipeline's VRU findings hold for pedestrians and cyclists, which are learned well, but should not be extended to motorcycles or scooters.
 
 ## Repository layout
 
@@ -179,14 +183,23 @@ The experiment harness (`scripts/sweep_hbe_recovery.py`) re-tracks from the dete
 ## References
 
 [1] T. Yin, X. Zhou, P. Krähenbühl, "Center-based 3D Object Detection and Tracking," *CVPR*, 2021. [arXiv:2006.11275](https://arxiv.org/abs/2006.11275)
+
 [2] MMDetection3D Contributors, "OpenMMLab's Next-generation Platform for General 3D Object Detection," 2020. [github.com/open-mmlab/mmdetection3d](https://github.com/open-mmlab/mmdetection3d)
+
 [3] X. Weng, J. Wang, D. Held, K. Kitani, "3D Multi-Object Tracking: A Baseline and New Evaluation Metrics," *IROS*, 2020. [arXiv:1907.03961](https://arxiv.org/abs/1907.03961)
+
 [4] H. Caesar et al., "nuScenes: A Multimodal Dataset for Autonomous Driving," *CVPR*, 2020. [arXiv:1903.11027](https://arxiv.org/abs/1903.11027)
+
 [5] S. Busch, C. Koetsier, J. Axmann, C. Brenner, "LUMPI: The Leibniz University Multi-Perspective Intersection Dataset," *IEEE IV*, 2022, pp. 1127-1134. [doi:10.1109/IV51971.2022.9827157](https://doi.org/10.1109/IV51971.2022.9827157)
+
 [6] L. Liu et al., "Smartphone-based Hard-braking Event Detection at Scale for Road Safety Services," *Transportation Research Part C*, 2022. [arXiv:2202.01934](https://arxiv.org/abs/2202.01934)
+
 [7] J. C. Hayward, "Near-miss Determination Through Use of a Scale of Danger," *Highway Research Record* 384, 1972.
+
 [8] B. L. Allen, B. T. Shin, P. J. Cooper, "Analysis of Traffic Conflicts and Collisions," *Transportation Research Record* 667, 1978.
+
 [9] H. E. Rauch, F. Tung, C. T. Striebel, "Maximum Likelihood Estimates of Linear Dynamic Systems," *AIAA Journal* 3(8), 1965.
+
 [10] W. Zimmer et al., "TUMTraf Intersection Dataset: All You Need for Urban 3D Camera-LiDAR Roadside Perception," *IEEE ITSC*, 2023. [arXiv:2306.09266](https://arxiv.org/abs/2306.09266)
 
 </div>
