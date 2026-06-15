@@ -24,7 +24,7 @@ point clouds ──► CenterPoint (pillar encoder) [1], MMDetection3D [2]
                     │   pretrained on nuScenes [4], fine-tuned on LUMPI [5]
                     ▼
               Kalman tracker (AB3DMOT-style [3], this repo)
-                    │   Hungarian association, per-class gates,
+                    │   Hungarian association, per-class gates and process noise,
                     │   velocity-head seeding, yaw-flip handling
                     ▼
               RTS smoother (offline forward-backward pass [9], this repo)
@@ -135,6 +135,22 @@ A pipeline is only as scalable as its detector's ability to move between sites. 
 
 Honest caveats: TUMTraf uses two LiDARs versus LUMPI's five fused, so part of the cross-site gap is point density rather than geography; the in-domain split is a within-recording temporal split (milder leakage than a separate-recording held-out); bus and bicycle clustered into the training portion and are not measured on the held-out set. License CC BY-NC-ND 4.0, so only aggregate-metric figures are shown here, not raw data or labels.
 
+### 6 · Vulnerable road users: detection, tracking, behaviour
+
+The ground-truth conflict study above localized the intersection's danger to vulnerable road users while crossing. This section turns the whole stack, detection, tracking and behaviour analysis, on those users in particular. Of LUMPI Measurement5's moving road users, pedestrians dominate, followed by scooters and a far smaller cyclist population (48 moving bicycle tracks), which together account for **231 pedestrian-vehicle and 151 cyclist-vehicle TTC conflicts**. Three questions follow, one per pipeline stage.
+
+**Detection: where does the VRU sensing envelope end?** Binning the fine-tuned detector's recall by range from the cached detections (no GPU, LUMPI labels as truth), pedestrian recall holds around 0.75 out to 45 m and then falls to 0.49, so the 45 m conflict envelope used throughout this repo is well matched to pedestrians. Cyclists are the genuine weak spot: bicycle recall degrades monotonically with range, from 0.94 near the sensors to 0.38 at the far edge. The lever for cyclists at range is detection density (more fused LiDARs or a larger voxel grid), not score-threshold tuning. Scooter recall is erratic, consistent with the known mislabeled-moped artifact.
+
+<p align="center"><img src="figures/vru_detection_range.png" width="620"/></p>
+
+**Tracking: a motion model that respects VRU agility.** A vehicle-tuned Kalman filter is too sluggish for low-inertia road users, who change speed far more abruptly per second. `Tracker3D.kf_params` now accepts a per-class process-noise dict (with a `default` fallback), so VRUs can run a more responsive filter than cars. Validated against nuScenes-mini ground-truth velocity (the only source here with a dense per-object speed signal), raising the acceleration noise to 9 m/s² for VRU classes cuts moving-object speed error by ~12 %, for pedestrians (MAE 0.452 to 0.395 m/s, n = 87) and for motorcycles (0.511 to 0.450 m/s, n = 20, small sample), while car, truck and bus rows stay byte-identical, the intended check that the setting touched only the VRUs. Cyclists are not scorable on nuScenes-mini (6 bicycle observations, none moving); the same filter is applied to them in the roadside pipeline, where moving cyclists are abundant.
+
+<p align="center"><img src="figures/vru_motion_model.png" width="760"/></p>
+
+**Behaviour: the residual risk is structural, not reckless.** Deepening the crossing finding into *why* the crossings are dangerous, the ground-truth trajectories give, per VRU type, the gap a road user accepts when its path crosses a vehicle's (the post-encroachment time at the crossing), its speed through the crossing, and the resulting conflict severity. Pedestrians and cyclists are cautious crossers: median accepted gaps around 9 s, almost never under 2 s. They nonetheless produce the 231 + 151 VRU-vehicle conflicts above. The residual risk is therefore structural, a product of crossing geometry and vehicle approaches rather than VRU recklessness, which aims the safety lever at the infrastructure, not the pedestrian. (The "scooter" class crosses much smaller gaps at ~28 km/h, again the mislabeled-moped artifact, and is flagged as such.)
+
+<p align="center"><img src="figures/vru_crossing_behaviour.png" width="900"/></p>
+
 ## Honest limitations
 
 - 12.6 minutes of one afternoon; no exposure normalization; surrogate conflicts are *correlates* of crash risk, not crashes [6].
@@ -191,6 +207,12 @@ python scripts/sweep_hbe_recovery.py eval --gt-conflicts outputs/lumpi/conflicts
     --pipe-tracks outputs/lumpi_e2e/tracks_Measurement5_e2e.pkl
 python scripts/sweep_hbe_recovery.py sweep --detections outputs/lumpi_e2e/detections.pkl \
     --gt-conflicts outputs/lumpi/conflicts.csv --out-dir outputs/hbe_sweep --jobs 6
+
+# VRU focused study (section 6): three figures, no new training
+python scripts/analyze_vru_crossing.py      # behaviour: gap acceptance, crossing speed, severity
+python scripts/analyze_vru_detection.py \
+    --cache outputs/lumpi_e2e/detections.pkl --label-csv data/lumpi/Label/Measurement5/Label.csv
+python scripts/plot_vru_motion_model.py     # tracking: per-class speed error (baseline + --vru-accel-std 9 nuScenes runs)
 ```
 
 GPU stack: detection runs on CUDA via MMDetection3D v1.4.0. On Blackwell GPUs (RTX 50-series, sm_120) prebuilt wheels do not exist; the working recipe is torch 2.7.1 (cu128 index), mmcv 2.1.0 built from source with `MMCV_WITH_OPS=1 FORCE_CUDA=1 TORCH_CUDA_ARCH_LIST="12.0"`, then mmdet 3.3.0 and mmdetection3d v1.4.0 with `--no-build-isolation`. Pretrained CenterPoint-pillar weights come from the MMDetection3D model zoo (URLs in `configs/centerpoint/metafile.yml`).
