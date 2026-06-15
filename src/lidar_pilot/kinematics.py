@@ -26,18 +26,28 @@ def _smooth(values: np.ndarray, window: int) -> np.ndarray:
     )
 
 
-def velocity(traj: Trajectory, smooth_window: int = 1) -> np.ndarray:
-    """(N, 2) ground-plane velocity in m/s via central differences."""
-    if len(traj) < 2:
-        return np.zeros((len(traj), 2))
-    xy = _smooth(traj.xy, smooth_window)
+def _velocity(xy: np.ndarray, t: np.ndarray, smooth_window: int = 1) -> np.ndarray:
+    """Central-difference velocity for raw (xy, t) arrays.
+
+    Split out from `velocity` so hot callers (e.g. ttc_series, which resamples
+    onto a fresh grid for every track pair) can skip the Trajectory wrapper and
+    its validation. Identical arithmetic.
+    """
+    if len(t) < 2:
+        return np.zeros((len(t), 2))
+    xy = _smooth(xy, smooth_window)
     v = np.empty_like(xy)
-    v[0] = (xy[1] - xy[0]) / (traj.t[1] - traj.t[0])
-    v[-1] = (xy[-1] - xy[-2]) / (traj.t[-1] - traj.t[-2])
-    if len(traj) > 2:
-        dt = (traj.t[2:] - traj.t[:-2])[:, None]
+    v[0] = (xy[1] - xy[0]) / (t[1] - t[0])
+    v[-1] = (xy[-1] - xy[-2]) / (t[-1] - t[-2])
+    if len(t) > 2:
+        dt = (t[2:] - t[:-2])[:, None]
         v[1:-1] = (xy[2:] - xy[:-2]) / dt
     return v
+
+
+def velocity(traj: Trajectory, smooth_window: int = 1) -> np.ndarray:
+    """(N, 2) ground-plane velocity in m/s via central differences."""
+    return _velocity(traj.xy, traj.t, smooth_window)
 
 
 def speed(traj: Trajectory, smooth_window: int = 1) -> np.ndarray:

@@ -39,58 +39,57 @@ def pet_events(a: Trajectory, b: Trajectory, max_pet: float = 10.0) -> list[PETE
     ordinary passages, not interactions (thresholds in the literature for
     *conflicts* are typically a few seconds at most).
 
-    Each segment of A is intersected against every segment of B. The inner
-    test over B's segments is vectorised (one numpy pass per A-segment) and the
-    few survivors are handled in Python, giving identical results to the scalar
-    per-pair form an order of magnitude faster on long roadside polylines.
+    All A-segment x B-segment intersections are solved in a single (na, nb)
+    numpy broadcast; only the handful of crossings are handled in Python.
+    Identical results to the scalar per-pair form, with the Python segment
+    loop (the conflict-mining bottleneck) removed.
     """
     events: list[PETEvent] = []
     eps = 1e-9
     na, nb = len(a) - 1, len(b) - 1
     if na < 1 or nb < 1:
         return events
-    q1 = b.xy[:-1]                       # (nb, 2) B segment starts
-    qd = b.xy[1:] - q1                   # (nb, 2) B segment directions
-    bt0 = b.t[:-1]
-    bdt = b.t[1:] - bt0
-    for i in range(na):
-        p1 = a.xy[i]
-        d1 = a.xy[i + 1] - p1
-        at0, adt = a.t[i], a.t[i + 1] - a.t[i]
-        # cross products give the intersection parameters s (along A's segment)
-        # and u (along each B segment) for all of B at once
-        denom = d1[0] * qd[:, 1] - d1[1] * qd[:, 0]
-        ok = np.abs(denom) >= 1e-12      # 0 => parallel/collinear, no crossing
-        safe = np.where(ok, denom, 1.0)
-        diff = q1 - p1
-        s = (diff[:, 0] * qd[:, 1] - diff[:, 1] * qd[:, 0]) / safe
-        u = (diff[:, 0] * d1[1] - diff[:, 1] * d1[0]) / safe
-        cross = ok & (s >= -eps) & (s <= 1 + eps) & (u >= -eps) & (u <= 1 + eps)
-        if not cross.any():
+    p1, d1 = a.xy[:-1], a.xy[1:] - a.xy[:-1]      # (na, 2) A segment start, dir
+    q1, qd = b.xy[:-1], b.xy[1:] - b.xy[:-1]      # (nb, 2) B segment start, dir
+    # s (fraction along A) and u (along B) for EVERY segment pair in one
+    # (na, nb) broadcast, via the cross-product intersection formula
+    denom = np.outer(d1[:, 0], qd[:, 1]) - np.outer(d1[:, 1], qd[:, 0])
+    ok = np.abs(denom) >= 1e-12                   # 0 => parallel/collinear
+    safe = np.where(ok, denom, 1.0)
+    dx = q1[:, 0][None, :] - p1[:, 0][:, None]    # (na, nb) = q1[j] - p1[i]
+    dy = q1[:, 1][None, :] - p1[:, 1][:, None]
+    s = (dx * qd[:, 1][None, :] - dy * qd[:, 0][None, :]) / safe
+    u = (dx * d1[:, 1][:, None] - dy * d1[:, 0][:, None]) / safe
+    cross = ok & (s >= -eps) & (s <= 1 + eps) & (u >= -eps) & (u <= 1 + eps)
+    iis, jjs = np.nonzero(cross)                  # C-order: i outer, j inner
+    if iis.size == 0:
+        return events
+    sc = np.clip(s[iis, jjs], 0.0, 1.0)
+    uc = np.clip(u[iis, jjs], 0.0, 1.0)
+    for k in range(iis.size):
+        i, j = int(iis[k]), int(jjs[k])
+        si, uj = sc[k], uc[k]
+        # Treat segments as half-open [start, end) so a crossing on a shared
+        # polyline vertex is counted once, not once per adjacent segment; the
+        # final segment stays closed.
+        if si >= 1 - eps and i < na - 1:
             continue
-        sc, uc = np.clip(s, 0.0, 1.0), np.clip(u, 0.0, 1.0)
-        for j in np.nonzero(cross)[0]:
-            # Treat segments as half-open [start, end) so a crossing on a shared
-            # polyline vertex is counted once, not once per adjacent segment;
-            # the final segment stays closed.
-            if sc[j] >= 1 - eps and i < na - 1:
-                continue
-            if uc[j] >= 1 - eps and j < nb - 1:
-                continue
-            t_a = at0 + sc[j] * adt
-            t_b = bt0[j] + uc[j] * bdt[j]
-            pet = abs(t_b - t_a)
-            if pet > max_pet:
-                continue
-            first, second = (a, b) if t_a <= t_b else (b, a)
-            events.append(PETEvent(
-                pet=float(pet),
-                conflict_point=p1 + sc[j] * d1,
-                first_id=first.track_id,
-                second_id=second.track_id,
-                t_first=float(min(t_a, t_b)),
-                t_second=float(max(t_a, t_b)),
-            ))
+        if uj >= 1 - eps and j < nb - 1:
+            continue
+        t_a = a.t[i] + si * (a.t[i + 1] - a.t[i])
+        t_b = b.t[j] + uj * (b.t[j + 1] - b.t[j])
+        pet = abs(t_b - t_a)
+        if pet > max_pet:
+            continue
+        first, second = (a, b) if t_a <= t_b else (b, a)
+        events.append(PETEvent(
+            pet=float(pet),
+            conflict_point=p1[i] + si * d1[i],
+            first_id=first.track_id,
+            second_id=second.track_id,
+            t_first=float(min(t_a, t_b)),
+            t_second=float(max(t_a, t_b)),
+        ))
     return events
 
 

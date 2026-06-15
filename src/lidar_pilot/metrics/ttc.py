@@ -23,7 +23,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from lidar_pilot.kinematics import velocity
+from lidar_pilot.kinematics import _velocity
 from lidar_pilot.trajectory import Trajectory
 
 
@@ -51,11 +51,16 @@ def ttc_series(a: Trajectory, b: Trajectory,
         return np.array([]), np.array([])
     t_grid = np.arange(window[0], window[1] + 1e-9, dt)
     t_grid = t_grid[t_grid <= window[1]]
-    ra, rb = a.resample(t_grid), b.resample(t_grid)
-    va, vb = velocity(ra, smooth_window), velocity(rb, smooth_window)
+    # interpolate positions directly; building a Trajectory (with its
+    # validation) per pair is pure overhead in the mining hot loop
+    axy = np.column_stack([np.interp(t_grid, a.t, a.xy[:, 0]),
+                           np.interp(t_grid, a.t, a.xy[:, 1])])
+    bxy = np.column_stack([np.interp(t_grid, b.t, b.xy[:, 0]),
+                           np.interp(t_grid, b.t, b.xy[:, 1])])
+    va, vb = _velocity(axy, t_grid, smooth_window), _velocity(bxy, t_grid, smooth_window)
 
     d = collision_radius if collision_radius is not None else _combined_radius(a, b)
-    r = rb.xy - ra.xy
+    r = bxy - axy
     v = vb - va
     vv = np.einsum("ij,ij->i", v, v)
     rv = np.einsum("ij,ij->i", r, v)
