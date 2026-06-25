@@ -10,14 +10,20 @@
   <em>Tracked road users (boxes, class-colored trails) over the survey-grade reference scan of the study intersection, Königsworther Platz, Hanover, from the LUMPI dataset [5]. (<a href="media/refscan_3d_spin.mp4">full clip</a>, <a href="media/refscan_3d_capture.mp4">second view</a>)</em>
 </p>
 
-**Headline result**: running the full machine pipeline on raw point clouds (no labels anywhere) and mining the same conflict definitions as on the human-labeled trajectories reproduces the intersection's safety picture at count parity on all three metrics, within the detector's 45 m sensing envelope:
+## Contents
 
-| | TTC conflicts | PET conflicts | Hard-braking events |
-|---|---|---|---|
-| count ratio (pipeline / ground truth) | **0.97** | **0.98** | **1.01** |
-| hotspot spatial correlation *r* | 0.56 | 0.85 | 0.76 |
+- [Results at a glance](#results-at-a-glance)
+- [How it works](#how-it-works)
+- [Part I: a perception stack you can trust](#part-i-a-perception-stack-you-can-trust) — results 1-2
+- [Part II: the intersection's safety picture, with and without labels](#part-ii-the-intersections-safety-picture-with-and-without-labels) — results 3-4
+- [Part III: how far it goes](#part-iii-how-far-it-goes) — results 5-6
+- [Limitations](#limitations)
+- [Repository layout](#repository-layout)
+- [Reproducing](#reproducing)
+- [Data, licenses, attribution](#data-licenses-attribution)
+- [References](#references)
 
-### Results at a glance
+## Results at a glance
 
 | | Result | Headline number |
 |---|---|---|
@@ -28,7 +34,7 @@
 | **5** | Cross-site transfer (Hanover → Munich) | held-out pedestrian AP@0.1 **2.6 → 41.7** |
 | **6** | VRU deep-dive (detect / track / behaviour) | cyclist recall **0.94 → 0.38** with range; risk is structural |
 
-The six results below run in three movements: the perception stack earns trust (1-2), the core experiment reproduces the intersection's safety picture without labels (3-4), and two stress tests probe how far it goes (5-6).
+The six results run in three movements: the perception stack earns trust (**1-2**), the core experiment reproduces the intersection's safety picture without labels (**3-4**), and two stress tests probe how far it goes (**5-6**).
 
 ## How it works
 
@@ -92,7 +98,14 @@ Mining the human-annotated LUMPI trajectories (Measurement5: 12.6 min, 5 fused L
 
 ### 4 · Closing the loop: the label-free pipeline vs the human reference
 
-The capstone: run detection + tracking + smoothing + mining on raw point clouds with **no labels anywhere in the chain**, then compare conflict sets like-for-like inside the sensing envelope. Qualitatively, the two most severe vulnerable-road-user conflicts in the ground truth are independently rediscovered by the pipeline, each shown over the frozen reference scan with its running TTC/PET readout:
+The capstone: run detection + tracking + smoothing + mining on raw point clouds with **no labels anywhere in the chain**, mine the same conflict definitions used on the human trajectories, then compare conflict sets like-for-like inside the detector's 45 m sensing envelope. The result is count parity on all three metrics:
+
+| | TTC conflicts | PET conflicts | Hard-braking events |
+|---|---|---|---|
+| count ratio (pipeline / ground truth) | **0.97** | **0.98** | **1.01** |
+| hotspot spatial correlation *r* | 0.56 | 0.85 | 0.76 |
+
+**Qualitatively**, the two most severe vulnerable-road-user conflicts in the ground truth are independently rediscovered by the pipeline, each shown over the frozen reference scan with its running TTC/PET readout:
 
 | Bicycle-bicycle, PET 0.01 s | Bicycle-pedestrian, TTC 0.04 s |
 |---|---|
@@ -101,11 +114,17 @@ The capstone: run detection + tracking + smoothing + mining on raw point clouds 
 
 A vehicle-pedestrian example is in [`media/conflict_car_ped.mp4`](media/conflict_car_ped.mp4); interactive 3D recordings regenerate with `scripts/make_lumpi_rrd.py`.
 
-Quantitatively, count parity (header table) is the headline; the stricter one-to-one event match (Hungarian on same-vehicle + braking onset) gives hard-braking recall / precision **0.34 / 0.34** against the noisy human reference, where a naive-tracker baseline manages 0.16 / 0.43.
+**Quantitatively**, count parity (above) is the headline; the stricter one-to-one event match (Hungarian on same-vehicle + braking onset) gives hard-braking recall / precision **0.34 / 0.34** against the noisy human reference, where a naive-tracker baseline manages 0.16 / 0.43.
 
 <p align="center"><img src="figures/closing_the_loop_Measurement5.png" width="880"/></p>
 
-Three fixes carried the braking column to parity, found via a ~50-configuration sweep from a one-pass detection cache: (1) an **epsilon-tolerant duration gate** (floating-point dust at 10 Hz was silently deleting ~40-50 % of exact-length braking events from *every* source, ground truth included); (2) **offline RTS smoothing** [9], because a causal filter lags real maneuvers and smears deceleration peaks below the −3 m/s² threshold; (3) **noise calibration** against confirmed braking windows (a textbook 0.4 m measurement-noise guess recovers 8 % of true windows, the calibrated 0.15 m recovers ~85 %). Throughput ~5.7 fps end-to-end on one RTX 5090 (detection-bound); re-tracking from the cache runs ~250 fps on a laptop CPU.
+**Three fixes** carried the braking column to parity, found via a ~50-configuration sweep from a one-pass detection cache:
+
+1. **Epsilon-tolerant duration gate** — floating-point dust at 10 Hz was silently deleting ~40-50 % of exact-length braking events from *every* source, ground truth included.
+2. **Offline RTS smoothing** [9] — a causal filter lags real maneuvers and smears deceleration peaks below the −3 m/s² threshold.
+3. **Noise calibration** against confirmed braking windows — a textbook 0.4 m measurement-noise guess recovers 8 % of true windows; the calibrated 0.15 m recovers ~85 %.
+
+Throughput ~5.7 fps end-to-end on one RTX 5090 (detection-bound); re-tracking from the cache runs ~250 fps on a laptop CPU.
 
 ## Part III: how far it goes
 
