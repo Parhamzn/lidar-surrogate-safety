@@ -55,3 +55,23 @@ def test_hard_braking_detected():
 def test_gentle_braking_not_flagged():
     traj = braking_traj(decel=1.5)
     assert hard_braking_events(traj, threshold=-3.0) == []
+
+
+def walking_traj_far_from_origin(v=1.3, n=25, x0=30.0, y0=-12.0, dt=0.1):
+    """A short straight walk 30 m from the sensor origin, as roadside tracks are."""
+    t = np.arange(n) * dt
+    xy = np.column_stack([x0 + v * t, np.full_like(t, y0)])
+    return Trajectory(3, t, xy, label="pedestrian")
+
+
+@pytest.mark.parametrize("window", [3, 5])
+def test_smoothed_speed_is_exact_at_track_ends(window):
+    # A centred moving average leaves straight-line motion unchanged, so the
+    # smoothed speed must equal the true speed at every sample, ends included.
+    traj = walking_traj_far_from_origin(v=1.3)
+    assert np.allclose(speed(traj, smooth_window=window), 1.3, atol=1e-9)
+
+
+def test_smoothed_accel_is_zero_at_track_ends_when_cruising():
+    traj = walking_traj_far_from_origin(v=1.3)
+    assert np.allclose(longitudinal_accel(traj, smooth_window=3), 0.0, atol=1e-9)
