@@ -114,3 +114,13 @@ def test_min_duration_immune_to_float_timestamp_dust():
         found.append(len(evs))
     assert all(n == found[0] for n in found), found
     assert found[0] >= 1
+
+
+def test_short_walk_far_from_origin_is_speed_plausible():
+    # 2.5 s of walking at 1.3 m/s, 30 m from the sensor: well under the 4 m/s
+    # pedestrian limit, so the class-speed filter must keep it.
+    from lidar_pilot.conflicts import class_speed_plausible
+    t = np.arange(25) * 0.1
+    tr = Trajectory(4, t, np.column_stack([30.0 + 1.3 * t, np.full_like(t, -12.0)]),
+                    label="pedestrian")
+    assert class_speed_plausible(tr)

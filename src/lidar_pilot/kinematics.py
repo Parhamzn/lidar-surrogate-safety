@@ -15,15 +15,25 @@ from lidar_pilot.trajectory import Trajectory
 
 
 def _smooth(values: np.ndarray, window: int) -> np.ndarray:
-    """Centered moving average along axis 0; window <= 1 is a no-op."""
+    """Centered moving average along axis 0; window <= 1 is a no-op.
+
+    The window is odd-width (an even request is rounded down) and its
+    half-width shrinks symmetrically near the ends: sample k averages
+    k-h..k+h with h = min(window // 2, k, n-1-k). The average therefore stays
+    centred and leaves straight-line motion unchanged. (np.convolve with
+    mode="same", used before, zero-pads: on roadside tracks far from the
+    sensor origin it pulled the end positions towards (0, 0) and faked speeds
+    of tens of m/s at both ends of every track.)
+    """
     if window <= 1 or len(values) < window:
         return values
-    kernel = np.ones(window) / window
-    if values.ndim == 1:
-        return np.convolve(values, kernel, mode="same")
-    return np.column_stack(
-        [np.convolve(values[:, k], kernel, mode="same") for k in range(values.shape[1])]
-    )
+    values = np.asarray(values, dtype=float)
+    n, h = len(values), (window - 1) // 2
+    k = np.arange(n)
+    half = np.minimum(h, np.minimum(k, n - 1 - k))
+    csum = np.concatenate([np.zeros((1,) + values.shape[1:]), np.cumsum(values, axis=0)])
+    width = (2 * half + 1).reshape((-1,) + (1,) * (values.ndim - 1))
+    return (csum[k + half + 1] - csum[k - half]) / width
 
 
 def _velocity(xy: np.ndarray, t: np.ndarray, smooth_window: int = 1) -> np.ndarray:
