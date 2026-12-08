@@ -29,8 +29,8 @@
 |---|---|---|
 | **1** | Speed estimation validated on nuScenes | Kalman-smoothed RMSE **0.71 m/s**, beats the detector's velocity head |
 | **2** | Roadside domain shift, fixed by fine-tuning | pedestrian recall **0.00 → 0.76** |
-| **3** | Ground-truth conflict study | **86 %** of VRU conflicts happen while crossing |
-| **4** | Label-free pipeline vs human reference | count parity **0.97 / 0.98 / 1.01** |
+| **3** | Ground-truth conflict study | **79 %** of VRU conflicts happen while crossing |
+| **4** | Label-free pipeline vs human reference | count ratio **0.97 / 0.99 / 0.92** |
 | **5** | Cross-site transfer (Hanover → Munich) | held-out pedestrian AP@0.1 **2.6 → 41.7** |
 | **6** | VRU deep-dive (detect / track / behaviour) | cyclist recall **0.94 → 0.38** with range; risk is structural |
 
@@ -58,7 +58,7 @@ point clouds ──► CenterPoint (pillar encoder) [1], MMDetection3D [2]
                 HBE          sustained deceleration beyond −3 m/s² [6]
 ```
 
-Everything downstream of the detector is implemented from scratch in `src/lidar_pilot/` (no tracking/filtering dependencies) and covered by 44 closed-form synthetic tests.
+Everything downstream of the detector is implemented from scratch in `src/lidar_pilot/` (no tracking/filtering dependencies) and covered by 58 closed-form synthetic tests.
 
 ## Part I: a perception stack you can trust
 
@@ -91,21 +91,21 @@ The core experiment: establish the safety picture from the human labels, then sh
 
 ### 3 · Where the risk lives: the ground-truth conflict study
 
-Mining the human-annotated LUMPI trajectories (Measurement5: 12.6 min, 5 fused LiDARs, 10 Hz) yields 1,592 moving road users and **2,774 TTC conflicts, 743 PET events and 1,044 hard-braking events** (all < 3 s). Tagging each conflict with its road facility from the OpenDRIVE map, **86 % of vulnerable-road-user conflicts happen while crossing** (unmapped crossing islands 45 % + junction area 41 %), not while riding along traffic. The intersection's VRU risk is a crossing phenomenon.
+Mining the human-annotated LUMPI trajectories (Measurement5: 12.6 min, 5 fused LiDARs, 10 Hz) yields 1,977 moving road users and **3,005 TTC conflicts, 775 PET events and 1,160 hard-braking events** (all < 3 s). Tagging each conflict with its road facility from the OpenDRIVE map, **79 % of vulnerable-road-user conflicts happen while crossing** (junction area 42 % + unmapped crossing islands 37 %), not while riding along traffic. The intersection's VRU risk is a crossing phenomenon.
 
 <p align="center"><img src="figures/lane_facility_map_Measurement5.png" width="800"/></p>
 <p align="center"><em>OpenDRIVE lane polygons over the orthophoto; white-haloed crosses are the most severe VRU conflicts. Orthophoto: © GeoBasis-DE / LGLN (2026), CC BY 4.0.</em></p>
 
 ### 4 · Closing the loop: the label-free pipeline vs the human reference
 
-The capstone: run detection + tracking + smoothing + mining on raw point clouds with **no labels anywhere in the chain**, mine the same conflict definitions used on the human trajectories, then compare conflict sets like-for-like inside the detector's 45 m sensing envelope. The result is count parity on all three metrics:
+The capstone: run detection + tracking + smoothing + mining on raw point clouds with **no labels anywhere in the chain**, mine the same conflict definitions used on the human trajectories, then compare conflict sets like-for-like inside the detector's 45 m sensing envelope. The result is near count parity on all three metrics (within 8 %):
 
 | | TTC conflicts | PET conflicts | Hard-braking events |
 |---|---|---|---|
-| count ratio (pipeline / ground truth) | **0.97** | **0.98** | **1.01** |
-| hotspot spatial correlation *r* | 0.56 | 0.85 | 0.76 |
+| count ratio (pipeline / ground truth) | **0.97** | **0.99** | **0.92** |
+| hotspot spatial correlation *r* | 0.57 | 0.85 | 0.77 |
 
-**Qualitatively**, the two most severe vulnerable-road-user conflicts in the ground truth are independently rediscovered by the pipeline, each shown over the frozen reference scan with its running TTC/PET readout:
+**Qualitatively**, two of the most severe vulnerable-road-user conflicts in the ground truth (both in its top five) are independently rediscovered by the pipeline, each shown over the frozen reference scan with its running TTC/PET readout:
 
 | Bicycle-bicycle, PET 0.01 s | Bicycle-pedestrian, TTC 0.04 s |
 |---|---|
@@ -114,11 +114,11 @@ The capstone: run detection + tracking + smoothing + mining on raw point clouds 
 
 A vehicle-pedestrian example is in [`media/conflict_car_ped.mp4`](media/conflict_car_ped.mp4); interactive 3D recordings regenerate with `scripts/make_lumpi_rrd.py`.
 
-**Quantitatively**, count parity (above) is the headline; the stricter one-to-one event match (Hungarian on same-vehicle + braking onset) gives hard-braking recall / precision **0.34 / 0.34** against the noisy human reference, where a naive-tracker baseline manages 0.16 / 0.43.
+**Quantitatively**, count parity (above) is the headline; the stricter one-to-one event match (Hungarian on same-vehicle + braking onset) gives hard-braking recall / precision **0.32 / 0.35** against the noisy human reference, where a naive-tracker baseline manages 0.16 / 0.41.
 
 <p align="center"><img src="figures/closing_the_loop_Measurement5.png" width="880"/></p>
 
-**Three fixes** carried the braking column to parity, found via a ~50-configuration sweep from a one-pass detection cache:
+**Three fixes** carried the braking column from 0.37 to near parity, found via a ~50-configuration sweep from a one-pass detection cache:
 
 1. **Epsilon-tolerant duration gate** — floating-point dust at 10 Hz was silently deleting ~40-50 % of exact-length braking events from *every* source, ground truth included.
 2. **Offline RTS smoothing** [9] — a causal filter lags real maneuvers and smears deceleration peaks below the −3 m/s² threshold.
@@ -144,7 +144,7 @@ Turning the full stack on the most safety-critical users, one finding per pipeli
 
 - **Detection:** pedestrian recall holds ~0.75 out to 45 m then falls; cyclist recall degrades monotonically with range (**0.94 near the sensors → 0.38 at the far edge**), so cyclists at distance are the genuine weak spot (the lever is sensor density, not score thresholds).
 - **Tracking:** per-class Kalman process noise gives VRUs a more responsive filter, cutting moving-object speed MAE ~12 % for pedestrians (0.452 → 0.395 m/s, validated on nuScenes ground-truth velocity) while car/truck/bus rows stay byte-identical.
-- **Behaviour:** pedestrians and cyclists are *cautious* crossers (median accepted gaps ~9 s, almost never under 2 s) yet still drive the 231 pedestrian-vehicle and 151 cyclist-vehicle conflicts: the residual risk is **structural** (crossing geometry, vehicle approaches), not VRU recklessness.
+- **Behaviour:** pedestrians and cyclists are *cautious* crossers (median accepted gaps ~9 s, almost never under 2 s) yet still drive the 316 pedestrian-vehicle and 151 cyclist-vehicle conflicts: the residual risk is **structural** (crossing geometry, vehicle approaches), not VRU recklessness.
 
 <p align="center"><img src="figures/vru_crossing_behaviour.png" width="880"/></p>
 
@@ -152,7 +152,7 @@ Turning the full stack on the most safety-critical users, one finding per pipeli
 
 - **One short recording, no exposure normalization.** The conflict study is a single 12.6-minute window of one weekday afternoon at one intersection, so it captures one set of traffic, weather and lighting conditions and a limited sample of road users. Conflict counts are not normalized by exposure (traffic volume or vehicle-hours), so they reflect both how dangerous the geometry is and how busy that particular window happened to be. And surrogate conflicts (TTC, PET, hard braking) are statistical *correlates* of crash risk established in the safety literature, not crashes themselves [6]: a near-miss signals elevated risk, but turning conflict counts into an actual crash frequency needs calibration against real crash records, which the public results here do not include.
 
-- **Count parity is weaker than event identity.** The headline is that the label-free pipeline reproduces the same *number* of conflicts as the human reference, not necessarily the same individual events. When events are matched one-to-one (same vehicle and braking onset time), only about 34 % of the pipeline's hard-braking events have a matching ground-truth event, and vice versa. Part of that gap is genuine pipeline error (a maneuver estimated slightly off in time or magnitude) and part is noise in the reference itself: 27 % of moving ground-truth tracks fail a class-kinematics plausibility check (for instance a "pedestrian" moving at car speed, i.e. a mislabeled vehicle) and are excluded from mining on both sides, and some unmatched pipeline events are plausibly real braking the noisy labels missed. Read count parity as "the aggregate safety picture agrees," not "every event is the same event."
+- **Count parity is weaker than event identity.** The headline is that the label-free pipeline reproduces the same *number* of conflicts as the human reference, not necessarily the same individual events. When events are matched one-to-one (same vehicle and braking onset time), only about a third of the pipeline's hard-braking events have a matching ground-truth event (35 %), and vice versa (32 %). Part of that gap is genuine pipeline error (a maneuver estimated slightly off in time or magnitude) and part is noise in the reference itself: 9 % of moving ground-truth tracks fail a class-kinematics plausibility check (for instance a "pedestrian" moving at car speed, i.e. a mislabeled vehicle) and are excluded from mining on both sides, and some unmatched pipeline events are plausibly real braking the noisy labels missed. Read count parity as "the aggregate safety picture agrees," not "every event is the same event."
 
 - **The TTC model is deliberately simple.** TTC uses a point-mass, constant-velocity model with a combined collision radius (each road user treated as a circle). It ignores vehicle orientation and extent, so it flags some ordinary car-following situations as conflicts that lane geometry would actually resolve, inflating the TTC count. PET needs no motion model at all: it is measured at the exact point where two paths cross, so it is precise for the crossing conflicts that dominate the vulnerable-road-user risk here. Treat the TTC counts as an upper bound and lean on PET at crossings.
 
@@ -168,7 +168,7 @@ src/lidar_pilot/   tracking (Kalman + Hungarian + RTS smoother), metrics
                    kinematics.py, io/ (LUMPI + OpenDRIVE adapters), viz.py
 scripts/           pipeline runners, conflict-mining CLI, eval/sweep harness,
                    figure + video generators (usage in docstrings)
-tests/             44 closed-form synthetic scenarios
+tests/             58 closed-form synthetic scenarios
 figures/ media/    everything shown above
 ```
 
@@ -176,7 +176,7 @@ figures/ media/    everything shown above
 
 ```bash
 python3 -m venv .venv && .venv/bin/pip install -e ".[dev]"
-.venv/bin/pytest                      # 44 tests, no GPU needed
+.venv/bin/pytest                      # 58 tests, no GPU needed
 
 # ground-truth study: labels → tracks → conflicts → figures
 python scripts/run_lumpi_conflicts.py && python scripts/extract_conflicts.py outputs/lumpi
